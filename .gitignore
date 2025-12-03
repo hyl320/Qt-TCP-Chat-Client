@@ -1,0 +1,13 @@
+build/
+*.pro.user
+*.pro.user.*
+*.o
+*.moc
+*.exe
+*.dll
+*.ui_*.h
+Makefile*
+debug/
+release/
+# 特别针对你的情况，屏蔽掉那个 build- 开头的文件夹
+build-*/
