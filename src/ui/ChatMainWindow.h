@@ -28,6 +28,7 @@ public slots:
     void onConnected();
     void onDisconnected();
     void onConnectionError(const QString &err);
+    void onReconnecting(int attempt, int maxAttempts);
     void onLoginResponse(int code, const QString &msg, const QString &username, int avatar);
     void onChatMessageReceived(const Chat::ChatMessage &msg);
     void onUserListReceived(const std::vector<Chat::UserInfo> &users);

@@ -32,6 +32,7 @@ void ChatMainWindow::setClientNet(TcpClientNet *net) {
     connect(m_net, &TcpClientNet::sigConnected, this, &ChatMainWindow::onConnected);
     connect(m_net, &TcpClientNet::sigDisconnected, this, &ChatMainWindow::onDisconnected);
     connect(m_net, &TcpClientNet::sigErrorOccurred, this, &ChatMainWindow::onConnectionError);
+    connect(m_net, &TcpClientNet::sigReconnecting, this, &ChatMainWindow::onReconnecting);
     connect(m_net, &TcpClientNet::sigLoginResponse, this, &ChatMainWindow::onLoginResponse);
     connect(m_net, &TcpClientNet::sigChatMessageReceived, this, &ChatMainWindow::onChatMessageReceived);
     connect(m_net, &TcpClientNet::sigUserListReceived, this, &ChatMainWindow::onUserListReceived);
@@ -149,9 +150,25 @@ void ChatMainWindow::initUi() {
     inputLayout->setContentsMargins(16, 10, 16, 12);
     inputLayout->setSpacing(8);
 
-    // 快捷键提示条
+    // 快捷键提示条与快捷表情栏
     auto *toolbarLayout = new QHBoxLayout();
-    auto *shortcutTip = new QLabel("按 Enter 发送，Shift+Enter 换行", inputPanel);
+    toolbarLayout->setSpacing(4);
+
+    const QStringList emojis = {"😀", "😂", "👍", "🎉", "❤️", "🔥", "🚀", "👏", "😎", "🤝"};
+    for (const QString &emoji : emojis) {
+        auto *emojiBtn = new QPushButton(emoji, inputPanel);
+        emojiBtn->setFixedSize(26, 26);
+        emojiBtn->setCursor(Qt::PointingHandCursor);
+        emojiBtn->setStyleSheet("QPushButton { background: transparent; border: none; font-size: 14px; border-radius: 4px; } QPushButton:hover { background: #E4E7ED; }");
+        connect(emojiBtn, &QPushButton::clicked, this, [this, emoji]() {
+            m_inputEdit->insertPlainText(emoji);
+            m_inputEdit->setFocus();
+        });
+        toolbarLayout->addWidget(emojiBtn);
+    }
+
+    toolbarLayout->addSpacing(8);
+    auto *shortcutTip = new QLabel("(按 Enter 发送，Shift+Enter 换行)", inputPanel);
     shortcutTip->setStyleSheet("font-size: 11px; color: #A8ABB2;");
     toolbarLayout->addWidget(shortcutTip);
     toolbarLayout->addStretch();
@@ -356,12 +373,22 @@ void ChatMainWindow::onConnected() {
     m_statusDot->setText("🟢");
     m_statusText->setText(QString("%1 (在线)").arg(m_myUsername));
     appendUiMessage("ALL", UiChatMessage::makeSystem("已成功连接至服务器！"));
+
+    // 自动补登重连
+    if (m_net && !m_myUsername.isEmpty()) {
+        m_net->sendLogin(m_myUsername, m_myAvatarId);
+    }
 }
 
 void ChatMainWindow::onDisconnected() {
     m_statusDot->setText("🔴");
-    m_statusText->setText(QString("%1 (已断开)").arg(m_myUsername));
-    appendUiMessage("ALL", UiChatMessage::makeSystem("与服务器的连接已断开。"));
+    m_statusText->setText(QString("%1 (连接断开)").arg(m_myUsername));
+    appendUiMessage("ALL", UiChatMessage::makeSystem("与服务器的连接已断开，正在尝试后台恢复..."));
+}
+
+void ChatMainWindow::onReconnecting(int attempt, int maxAttempts) {
+    m_statusDot->setText("🟡");
+    m_statusText->setText(QString("正在重新连接 (%1/%2)...").arg(attempt).arg(maxAttempts));
 }
 
 void ChatMainWindow::onConnectionError(const QString &err) {

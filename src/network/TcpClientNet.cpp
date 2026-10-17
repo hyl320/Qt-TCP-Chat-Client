@@ -1,5 +1,6 @@
 #include "TcpClientNet.h"
 #include <QNetworkProxy>
+#include <QTimer>
 #include <QDebug>
 
 namespace Chat {
@@ -7,6 +8,8 @@ namespace Chat {
 TcpClientNet::TcpClientNet(QObject *parent)
     : QObject(parent)
     , m_socket(new QTcpSocket(this))
+    , m_heartbeatTimer(new QTimer(this))
+    , m_reconnectTimer(new QTimer(this))
 {
     m_socket->setProxy(QNetworkProxy::NoProxy);
 
@@ -15,13 +18,37 @@ TcpClientNet::TcpClientNet(QObject *parent)
     connect(m_socket, &QTcpSocket::readyRead, this, &TcpClientNet::onSocketReadyRead);
     connect(m_socket, QOverload<QAbstractSocket::SocketError>::of(&QAbstractSocket::errorOccurred),
             this, &TcpClientNet::onSocketError);
+
+    // 心跳定时器 (每 10 秒发送一次)
+    m_heartbeatTimer->setInterval(10000);
+    connect(m_heartbeatTimer, &QTimer::timeout, this, &TcpClientNet::onHeartbeatTimeout);
+
+    // 重连定时器 (每 3 秒尝试一次)
+    m_reconnectTimer->setInterval(3000);
+    connect(m_reconnectTimer, &QTimer::timeout, this, &TcpClientNet::onReconnectTimeout);
 }
 
 TcpClientNet::~TcpClientNet() {
+    m_autoReconnect = false;
+    m_heartbeatTimer->stop();
+    m_reconnectTimer->stop();
     disconnectFromServer();
 }
 
+void TcpClientNet::setAutoReconnect(bool enable) {
+    m_autoReconnect = enable;
+}
+
+bool TcpClientNet::autoReconnect() const {
+    return m_autoReconnect;
+}
+
 void TcpClientNet::connectToServer(const QString &host, quint16 port) {
+    m_lastHost = host;
+    m_lastPort = port;
+    m_reconnectAttempts = 0;
+    m_reconnectTimer->stop();
+
     if (m_socket->state() == QAbstractSocket::ConnectedState) {
         m_socket->disconnectFromHost();
     }
@@ -75,12 +102,47 @@ void TcpClientNet::sendPacket(MsgType type, const QJsonObject &body) {
 }
 
 void TcpClientNet::onSocketConnected() {
+    m_reconnectAttempts = 0;
+    m_reconnectTimer->stop();
+    m_heartbeatTimer->start();
     emit sigConnected();
 }
 
 void TcpClientNet::onSocketDisconnected() {
+    m_heartbeatTimer->stop();
     m_recvBuffer.clear();
     emit sigDisconnected();
+
+    if (m_autoReconnect && !m_lastHost.isEmpty() && m_lastPort > 0) {
+        if (m_reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            m_reconnectTimer->start();
+        }
+    }
+}
+
+void TcpClientNet::onHeartbeatTimeout() {
+    if (isConnected()) {
+        sendHeartbeat();
+    }
+}
+
+void TcpClientNet::onReconnectTimeout() {
+    if (isConnected()) {
+        m_reconnectTimer->stop();
+        return;
+    }
+
+    m_reconnectAttempts++;
+    emit sigReconnecting(m_reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
+    qDebug() << "[ClientNet] Reconnecting attempt" << m_reconnectAttempts << "/" << MAX_RECONNECT_ATTEMPTS;
+
+    m_socket->abort();
+    m_socket->connectToHost(m_lastHost, m_lastPort);
+
+    if (m_reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+        m_reconnectTimer->stop();
+        emit sigErrorOccurred("已达到最大重连次数，连接放弃。");
+    }
 }
 
 void TcpClientNet::onSocketReadyRead() {
