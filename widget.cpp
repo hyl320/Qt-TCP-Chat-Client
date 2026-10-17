@@ -3,6 +3,7 @@
 #include <QKeyEvent>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QEasingCurve>
 
 Widget::Widget(QWidget *parent)
     : QWidget(parent)
@@ -12,11 +13,11 @@ Widget::Widget(QWidget *parent)
 {
     ui->setupUi(this);
 
-    // 1. 配置气泡代理
+    // 1. 配置气泡消息视图
     ui->listViewMessages->setItemDelegate(m_bubbleDelegate);
     ui->listViewMessages->setModel(getOrCreateSessionModel("ALL"));
 
-    // 2. 初始化网络连接事件
+    // 2. 初始化网络事件监听
     connect(m_net, &Chat::TcpClientNet::sigConnected, this, &Widget::onConnected);
     connect(m_net, &Chat::TcpClientNet::sigDisconnected, this, &Widget::onDisconnected);
     connect(m_net, &Chat::TcpClientNet::sigErrorOccurred, this, &Widget::onConnectionError);
@@ -26,7 +27,7 @@ Widget::Widget(QWidget *parent)
     connect(m_net, &Chat::TcpClientNet::sigUserJoined, this, &Widget::onUserJoined);
     connect(m_net, &Chat::TcpClientNet::sigUserLeft, this, &Widget::onUserLeft);
 
-    // 3. 安装按键事件过滤器 (Enter 发送 / Shift+Enter 换行)
+    // 3. 安装回车发送按键监听
     ui->textEditsend->installEventFilter(this);
 
     connect(ui->textEditsend, &QTextEdit::textChanged, this, [this]() {
@@ -34,18 +35,22 @@ Widget::Widget(QWidget *parent)
         ui->labelCharCount->setText(QString("%1/2000").arg(len));
     });
 
-    // 4. 会话选择信号
+    // 4. 会话列表项选择切换
     connect(ui->listWidgetSessions, &QListWidget::currentItemChanged,
             this, &Widget::onSessionSelected);
 
-    // 5. 初始化公共大厅会话项
+    // 5. 初始化公共群聊大厅项
     auto *hallItem = new QListWidgetItem("📢 大厅公共群聊", ui->listWidgetSessions);
     hallItem->setData(Qt::UserRole, "ALL");
     ui->listWidgetSessions->setCurrentItem(hallItem);
 
-    // 6. 快捷表情栏
+    // 6. 配置常用 Emoji 快捷栏
     setupEmojiBar();
     updateHeaderTitle();
+
+    // 7. 初始状态：未连接时抽屉展开，方便配置网络
+    m_drawerOpen = true;
+    setDrawerOpen(true, false);
 }
 
 Widget::~Widget()
@@ -55,6 +60,49 @@ Widget::~Widget()
     }
     m_sessionModels.clear();
     delete ui;
+}
+
+void Widget::setDrawerOpen(bool open, bool animated) {
+    m_drawerOpen = open;
+
+    if (animated) {
+        auto *anim = new QPropertyAnimation(ui->drawerWidget, "maximumWidth", this);
+        anim->setDuration(360);
+
+        if (open) {
+            ui->drawerWidget->setMinimumWidth(0);
+            // 采用 OutBack 经典弹簧过冲回弹效果
+            anim->setEasingCurve(QEasingCurve::OutBack);
+            anim->setStartValue(ui->drawerWidget->width());
+            anim->setEndValue(280);
+            connect(anim, &QPropertyAnimation::finished, [this]() {
+                if (m_drawerOpen) {
+                    ui->drawerWidget->setMinimumWidth(280);
+                }
+            });
+            ui->btnToggleDrawer->setText("⚙️ 收起配置 ❯");
+        } else {
+            ui->drawerWidget->setMinimumWidth(0);
+            // 收起时快速滑出
+            anim->setEasingCurve(QEasingCurve::InCubic);
+            anim->setStartValue(ui->drawerWidget->width());
+            anim->setEndValue(0);
+            ui->btnToggleDrawer->setText("⚙️ 网络配置 ❮");
+        }
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+    } else {
+        ui->drawerWidget->setMinimumWidth(open ? 280 : 0);
+        ui->drawerWidget->setMaximumWidth(open ? 280 : 0);
+        ui->btnToggleDrawer->setText(open ? "⚙️ 收起配置 ❯" : "⚙️ 网络配置 ❮");
+    }
+}
+
+void Widget::on_btnToggleDrawer_clicked() {
+    setDrawerOpen(!m_drawerOpen, true);
+}
+
+void Widget::on_btnDrawerClose_clicked() {
+    setDrawerOpen(false, true);
 }
 
 void Widget::setupEmojiBar() {
@@ -130,13 +178,16 @@ void Widget::on_btnconnect_clicked() {
     QString user = ui->lineEditUser->text().trimmed();
 
     if (user.isEmpty()) {
-        QMessageBox::warning(this, "提示", "请输入昵称！");
+        QMessageBox::warning(this, "提示", "请输入聊天昵称！");
         return;
     }
 
     m_myUsername = user;
+    m_myAvatarId = ui->comboBoxAvatar->currentIndex() + 1;
+
     ui->btnconnect->setEnabled(false);
     ui->btnconnect->setText("连接中...");
+    ui->labelSubTitle->setText("正在建立 TCP 安全连接...");
 
     m_net->connectToServer(ip, port);
 }
@@ -144,10 +195,14 @@ void Widget::on_btnconnect_clicked() {
 void Widget::on_btnclose_clicked() {
     m_net->disconnectFromServer();
     ui->btnconnect->setEnabled(true);
-    ui->btnconnect->setText("登录连接");
+    ui->btnconnect->setText("登录连接服务器");
     ui->btnclose->setEnabled(false);
     ui->labelStatusDot->setText("🔴");
-    ui->labelMyName->setText(QString("%1 (已断开)").arg(m_myUsername));
+    ui->labelMyName->setText(QString("%1 (离线)").arg(m_myUsername));
+    ui->labelSubTitle->setText("连接已断开，请在右侧重新连接");
+
+    // 断开时弹簧拉开抽屉
+    setDrawerOpen(true, true);
 }
 
 void Widget::on_btnsend_clicked() {
@@ -155,7 +210,8 @@ void Widget::on_btnsend_clicked() {
     if (text.isEmpty()) return;
 
     if (!m_net || !m_net->isConnected()) {
-        QMessageBox::warning(this, "提示", "尚未连接到聊天服务器！");
+        QMessageBox::warning(this, "提示", "尚未连接到聊天服务器，请先在右侧抽屉中登录！");
+        setDrawerOpen(true, true);
         return;
     }
 
@@ -186,11 +242,9 @@ void Widget::onSessionSelected() {
 }
 
 void Widget::onConnected() {
-    ui->btnconnect->setEnabled(false);
-    ui->btnconnect->setText("已连接");
-    ui->btnclose->setEnabled(true);
     ui->labelStatusDot->setText("🟢");
     ui->labelMyName->setText(QString("%1 (在线)").arg(m_myUsername));
+    ui->labelSubTitle->setText("TCP 连接成功，正在验证身份...");
 
     appendUiMessage("ALL", Chat::UiChatMessage::makeSystem("连接服务器成功，正在登录..."));
     m_net->sendLogin(m_myUsername, m_myAvatarId);
@@ -198,30 +252,45 @@ void Widget::onConnected() {
 
 void Widget::onDisconnected() {
     ui->btnconnect->setEnabled(true);
-    ui->btnconnect->setText("登录连接");
+    ui->btnconnect->setText("登录连接服务器");
     ui->btnclose->setEnabled(false);
     ui->labelStatusDot->setText("🔴");
-    ui->labelMyName->setText(QString("%1 (连接断开)").arg(m_myUsername));
+    ui->labelMyName->setText(QString("%1 (断开)").arg(m_myUsername));
+    ui->labelSubTitle->setText("连接断开，正在后台尝试恢复...");
 
     appendUiMessage("ALL", Chat::UiChatMessage::makeSystem("与服务器的连接已断开。"));
 }
 
 void Widget::onConnectionError(const QString &err) {
     ui->btnconnect->setEnabled(true);
-    ui->btnconnect->setText("登录连接");
+    ui->btnconnect->setText("登录连接服务器");
     ui->labelStatusDot->setText("⚠️");
+    ui->labelSubTitle->setText(QString("连接异常: %1").arg(err));
     appendUiMessage("ALL", Chat::UiChatMessage::makeSystem(QString("连接异常: %1").arg(err)));
+
+    // 异常时弹簧滑出抽屉提示用户
+    setDrawerOpen(true, true);
 }
 
 void Widget::onLoginResponse(int code, const QString &msg, const QString &username, int avatar) {
     Q_UNUSED(avatar);
     if (code == 0) {
         m_myUsername = username;
+        ui->btnconnect->setEnabled(false);
+        ui->btnconnect->setText("已登录");
+        ui->btnclose->setEnabled(true);
+
         ui->labelMyName->setText(QString("%1 (在线)").arg(username));
+        ui->labelSubTitle->setText("🟢 在线服务正常 · 延迟 < 5ms");
         appendUiMessage("ALL", Chat::UiChatMessage::makeSystem(QString("欢迎进入聊天室，%1！").arg(username)));
+
+        // 登录成功：弹簧动画自动收起右侧抽屉，聊天视野最大化！
+        setDrawerOpen(false, true);
     } else {
-        QMessageBox::critical(this, "登录失败", msg);
-        on_btnclose_clicked();
+        ui->btnconnect->setEnabled(true);
+        ui->btnconnect->setText("登录连接服务器");
+        QMessageBox::critical(this, "登录拒绝", msg);
+        setDrawerOpen(true, true);
     }
 }
 

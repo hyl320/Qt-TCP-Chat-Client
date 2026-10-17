@@ -3,6 +3,7 @@
 
 #include <QWidget>
 #include <QStandardItemModel>
+#include <QPropertyAnimation>
 #include <map>
 #include <vector>
 #include "src/network/TcpClientNet.h"
@@ -30,6 +31,8 @@ private slots:
     void on_btnclose_clicked();
     void on_btnsend_clicked();
     void on_btnClearHistory_clicked();
+    void on_btnToggleDrawer_clicked();
+    void on_btnDrawerClose_clicked();
     void onSessionSelected();
 
     // 网络信号响应
@@ -50,6 +53,10 @@ private:
     QString m_myUsername = "极客";
     int m_myAvatarId = 1;
     QString m_currentSession = "ALL";
+
+    // 抽屉弹簧动画状态
+    bool m_drawerOpen = true;
+    void setDrawerOpen(bool open, bool animated = true);
 
     std::map<QString, QStandardItemModel*> m_sessionModels;
     std::vector<Chat::UserInfo> m_onlineUsers;
