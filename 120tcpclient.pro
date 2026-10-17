@@ -8,12 +8,19 @@ CONFIG += console
 SOURCES += \
     main.cpp \
     widget.cpp \
-    src/network/TcpClientNet.cpp
+    src/network/TcpClientNet.cpp \
+    src/ui/BubbleDelegate.cpp \
+    src/ui/ChatMainWindow.cpp \
+    src/ui/LoginDialog.cpp
 
 HEADERS += \
     widget.h \
     src/protocol/ChatProtocol.h \
-    src/network/TcpClientNet.h
+    src/network/TcpClientNet.h \
+    src/model/ChatMessageModel.h \
+    src/ui/BubbleDelegate.h \
+    src/ui/ChatMainWindow.h \
+    src/ui/LoginDialog.h
 
 FORMS += \
     widget.ui
