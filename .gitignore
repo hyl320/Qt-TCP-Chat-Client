@@ -1,13 +1,17 @@
 build/
+build-*/
 *.pro.user
 *.pro.user.*
 *.o
+*.obj
 *.moc
 *.exe
 *.dll
-*.ui_*.h
+ui_*.h
 Makefile*
 debug/
 release/
-# 特别针对你的情况，屏蔽掉那个 build- 开头的文件夹
-build-*/
+.qmake.stash
+object_script*
+.agnet/
+.agent/
